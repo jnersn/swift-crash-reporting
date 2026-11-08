@@ -1,0 +1,18 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "crashreporting.toggle.title" : {
+      "comment" : "Settings toggle that enables sending crash reports.",
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Send crash reports" } }
+      }
+    },
+    "crashreporting.toggle.footnote" : {
+      "comment" : "Footnote under the crash reports toggle.",
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Helps fix crashes and errors. Reports go to a server in the EU and contain no personal data, identifiers, file paths or content." } }
+      }
+    }
+  },
+  "version" : "1.0"
+}
