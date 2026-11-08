@@ -50,7 +50,14 @@ Form {
 
 `scripts/upload-dsyms.sh <org> <project> [dsym-path]` uploads dSYMs to the EU Sentry with `sentry-cli`
 (`brew install getsentry/tools/sentry-cli`). The token comes from `SENTRY_AUTH_TOKEN` or the login Keychain item
-`sentry-auth-token` (`security add-generic-password -s sentry-auth-token -a "$USER" -w`); never from the repo.
+`sentry-auth-token`; never from the repo. Use an organization token (Sentry: Settings > Developer Settings >
+Organization Tokens), copy it and add it from the clipboard, because the interactive `-w` prompt silently cuts input at
+128 characters and organization tokens are longer:
+
+```sh
+security add-generic-password -U -s sentry-auth-token -a "$USER" -w "$(pbpaste)"; pbcopy < /dev/null
+```
+
 Source bundles are not uploaded.
 
 Call it from the app's release script or a post-archive step, not on every build. With SPM the script lives in the
