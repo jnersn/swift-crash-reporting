@@ -5,8 +5,9 @@
 #   dsym-path defaults to $DWARF_DSYM_FOLDER_PATH (set by Xcode) or the current directory.
 #
 # Auth token: $SENTRY_AUTH_TOKEN, else the login Keychain item with service
-# "sentry-auth-token" (add it with:
-#   security add-generic-password -s sentry-auth-token -a "$USER" -w).
+# "sentry-auth-token". Copy the token, then add it from the clipboard (the interactive
+# `-w` prompt silently cuts input at 128 characters, and organization tokens are longer):
+#   security add-generic-password -U -s sentry-auth-token -a "$USER" -w "$(pbpaste)"; pbcopy < /dev/null
 # The token is never read from, or written to, the repository.
 set -euo pipefail
 
@@ -32,7 +33,10 @@ if [ -z "${SENTRY_AUTH_TOKEN:-}" ]; then
 fi
 export SENTRY_AUTH_TOKEN
 
-# EU region.
-export SENTRY_URL="${SENTRY_URL:-https://de.sentry.io/}"
+# EU region. Organization tokens (sntrys_) carry their own URL, which sentry-cli uses (it routes to the
+# organization's region), so set SENTRY_URL only for other tokens.
+if [[ "$SENTRY_AUTH_TOKEN" != sntrys_* ]]; then
+    export SENTRY_URL="${SENTRY_URL:-https://de.sentry.io/}"
+fi
 
 exec sentry-cli debug-files upload --org "$ORG" --project "$PROJECT" "$DSYM_PATH"
