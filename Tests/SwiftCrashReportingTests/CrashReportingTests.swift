@@ -219,6 +219,31 @@ private func makeCore(
         #expect(sent?.debugMeta?.first?.codeFile?.contains("alice") == false)
     }
 
+    @Test func scrubsEmailsVolumesAndNestedContexts() {
+        let scrubbed = Scrubber.scrub(
+            "Contact alice.smith+1@example.com about /Volumes/MyDrive/secret/doc.pdf",
+            homeDirectories: home
+        )
+        #expect(scrubbed == "Contact <email> about <volume>/secret/doc.pdf")
+
+        let event = Event(level: .error)
+        event.context = [
+            "app": [
+                "nested": ["path": "/Users/alice/file.txt", "contact": "bob@example.org"],
+                "list": ["/Volumes/DiskA/a.png", ["url": "https://example.com/x"]],
+            ],
+        ]
+        let out = EventSanitizer.sanitize(event, homeDirectories: home)
+        let app = out.context?["app"]
+        let nested = app?["nested"] as? [String: Any]
+        #expect(nested?["path"] as? String == "~/file.txt")
+        #expect(nested?["contact"] as? String == "<email>")
+        let list = app?["list"] as? [Any]
+        #expect(list?.first as? String == "<volume>/a.png")
+        let inner = list?.last as? [String: Any]
+        #expect(inner?["url"] as? String == "<url>")
+    }
+
     @Test func scrubsSingleLabelHostsAndKeepsQualifiedNames() {
         #expect(Scrubber.scrub("connect localhost:8188 comfy-pc:8188", homeDirectories: []) == "connect <host> <host>")
         #expect(Scrubber.scrub("MyApp.ExportError.failed", homeDirectories: []) == "MyApp.ExportError.failed")

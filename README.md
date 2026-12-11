@@ -9,12 +9,11 @@ no content, opt-out switch). macOS 15+ and iOS 17+. Companion to `swift-telemetr
 - **EU only.** The DSN must be `*.de.sentry.io`; any other DSN is rejected (`assertionFailure` in DEBUG, ignored in release).
 - **No persistent identifier.** `user` and the installation ID are removed in `beforeSend`; `sendDefaultPii = false`;
   session tracking is off; server name, request and extra data are dropped.
-- **No content.** Screenshots, view hierarchy, session replay, automatic breadcrumbs, network breadcrumbs and tracking,
-  failed-request capture, app hang and performance tracing, logs and metrics are all off. Only breadcrumbs added with
-  `CrashReporting.breadcrumb(_:)` are kept, and only short labels (letters, digits, `_-.+`, at most 40 characters,
+- **Minimal content & scrubbing.** Screenshots, view hierarchy, session replay, automatic breadcrumbs, network breadcrumbs and tracking,
+  failed-request capture, app hang and performance tracing, logs, metrics, `extra`, `NSError` `user info`, and stack-frame local variables are all off or dropped.
+  Only breadcrumbs added with `CrashReporting.breadcrumb(_:)` are kept, and only short labels (letters, digits, `_-.+`, at most 40 characters,
   the same idea as SwiftTelemetry's `.label`).
-- **Scrubbing.** Messages, exception values, breadcrumb messages and stack frame file names lose home-folder paths
-  (replaced with `~`), URLs, host names and IP addresses (`<url>`, `<host>`). Tags other than `category` and `distribution` are dropped. No logs are attached.
+- **Scrubbing.** Messages, exception values, breadcrumb messages, stack frame file names, debug image paths, and nested values in allowed contexts (`os`, `device`, `app`, `runtime`) have home-folder paths (`/Users/…`, `/home/…` → `~`), mounted volumes (`/Volumes/…` → `<volume>`), URLs (`<url>`), email addresses (`<email>`), host names, and IP addresses (`<host>`) scrubbed. Tags other than `category` and `distribution` are dropped. Relative file names after `~`/`<volume>` and non-matching text in exception messages are kept for debugging, so callers should still avoid embedding user text in error descriptions.
 - **Nothing is sent** in DEBUG builds, unit tests, SwiftUI previews, UI tests, or while the user has the switch off.
   Turning the switch off closes the SDK immediately; no restart is needed. Turning it on again restarts it for the current launch.
 - **Environment:** `production` for App Store and direct releases, `testflight` for TestFlight (sandbox receipt; on macOS an

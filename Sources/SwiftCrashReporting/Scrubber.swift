@@ -4,6 +4,8 @@ import Foundation
 enum Scrubber {
     static let urlPlaceholder = "<url>"
     static let hostPlaceholder = "<host>"
+    static let emailPlaceholder = "<email>"
+    static let volumePlaceholder = "<volume>"
 
     static func scrub(_ text: String, homeDirectories: [String] = Scrubber.currentHomeDirectories) -> String {
         var result = text
@@ -11,11 +13,14 @@ enum Scrubber {
         for home in homeDirectories.sorted(by: { $0.count > $1.count }) where !home.isEmpty && home != "/" {
             result = result.replacingOccurrences(of: home, with: "~")
         }
-        // Any other user's home folder.
+        // Any other user's home folder and mounted external volumes.
         result = result.replacing(/\/Users\/[^\/\s"'<>:]+/, with: "~")
         result = result.replacing(/\/home\/[^\/\s"'<>:]+/, with: "~")
+        result = result.replacing(/\/Volumes\/[^\/\s"'<>:]+/, with: volumePlaceholder)
         // URLs with a scheme (http, https, ws, file, ...).
         result = result.replacing(/[A-Za-z][A-Za-z0-9+.\-]*:\/\/[^\s"'<>)\]]*/, with: urlPlaceholder)
+        // Email addresses (before host names so the local part is scrubbed too).
+        result = result.replacing(/\b[A-Za-z0-9._%+\-]+@(?:[A-Za-z0-9\-]+\.)+[A-Za-z]{2,24}\b/, with: emailPlaceholder)
         // IPv4 addresses, optionally with a port.
         result = result.replacing(/\b\d{1,3}(?:\.\d{1,3}){3}(?::\d{1,5})?\b/, with: hostPlaceholder)
         // Bracketed or bare IPv6 addresses.
