@@ -209,7 +209,7 @@ private func makeCore(
             "os": ["name": "macOS"],
         ]
         let image = DebugMeta()
-        image.codeFile = "/Users/alice/Downloads/Taltio.app/Contents/MacOS/Taltio"
+        image.codeFile = "/Users/alice/Downloads/Example.app/Contents/MacOS/Example"
         event.debugMeta = [image]
         let sent = options.beforeSend?(event)
         #expect(sent?.context?["user info"] == nil)

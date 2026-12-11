@@ -1,6 +1,6 @@
 # swift-crash-reporting
 
-Privacy-first crash and error reporting for Nordlate apps: a small wrapper around the
+Privacy-first crash and error reporting for Swift apps (macOS 15+ and iOS 17+): a small wrapper around the
 [Sentry Cocoa SDK](https://github.com/getsentry/sentry-cocoa) (EU region, no persistent identifier,
 no content, opt-out switch). macOS 15+ and iOS 17+. Companion to `swift-telemetry`.
 
