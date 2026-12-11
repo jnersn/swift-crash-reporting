@@ -42,7 +42,7 @@ enum EventSanitizer {
             guard allowedContexts.contains(entry.key) else { return }
             var value = entry.value
             if entry.key == "app" { value.removeValue(forKey: "device_app_hash") }
-            result[entry.key] = value.mapValues { item in (item as? String).map(scrub) ?? item }
+            result[entry.key] = value.mapValues { scrubValue($0, scrub: scrub) }
         }
         event.debugMeta?.forEach { image in
             image.codeFile = image.codeFile.map(scrub)
@@ -52,6 +52,13 @@ enum EventSanitizer {
         event.fingerprint = event.fingerprint?.map(scrub)
         event.transaction = event.transaction.map(scrub)
         return event
+    }
+
+    private static func scrubValue(_ item: Any, scrub: (String) -> String) -> Any {
+        if let text = item as? String { return scrub(text) }
+        if let dict = item as? [String: Any] { return dict.mapValues { scrubValue($0, scrub: scrub) } }
+        if let array = item as? [Any] { return array.map { scrubValue($0, scrub: scrub) } }
+        return item
     }
 
     /// Explicit breadcrumbs only: anything automatic is dropped, labels and messages are scrubbed.
