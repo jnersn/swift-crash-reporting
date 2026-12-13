@@ -1,0 +1,19 @@
+# Changelog
+
+The project uses semantic versioning. Before 1.0.0, a minor version may change the `CrashReporting` API or what is scrubbed from events.
+
+## 0.2.0
+
+- The scrubber now also replaces email addresses with `<email>` and mounted volumes (`/Volumes/…`) with `<volume>`, and reaches nested values inside the allowed contexts.
+- `scripts/upload-dsyms.sh` works with Sentry organization tokens: they use their own URL, and `SENTRY_URL` is set to the EU address only for other tokens. The README explains how to add the token from the clipboard, since the interactive prompt cuts input at 128 characters.
+
+## 0.1.0
+
+First release.
+
+- `CrashReporting`: a small wrapper around the Sentry Cocoa SDK for macOS 15+ and iOS 17+, started with `CrashReporting.start(dsn:distribution:)` and used through `capture` and `breadcrumb`.
+- EU only: any DSN other than `*.de.sentry.io` is rejected.
+- No user, installation or device identifier; screenshots, view hierarchy, automatic breadcrumbs, `extra` data and similar content are off or dropped. Events are scrubbed of home-folder paths, URLs and host names, and only short label breadcrumbs are kept.
+- Nothing is sent in DEBUG builds, unit tests, previews, UI tests or while the user's switch is off. `CrashReporting.isEnabled = false` closes the SDK at once.
+- `CrashReportingSettingsRow`: a SwiftUI settings row for the opt-out switch.
+- `scripts/upload-dsyms.sh` uploads dSYMs to the EU Sentry.
