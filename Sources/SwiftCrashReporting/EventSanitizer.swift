@@ -23,19 +23,13 @@ enum EventSanitizer {
             exception.mechanism?.desc = exception.mechanism?.desc.map(scrub)
         }
         event.breadcrumbs = event.breadcrumbs?.compactMap { sanitize($0, homeDirectories: homeDirectories) }
-        event.threads?.forEach { thread in
-            thread.stacktrace?.frames.forEach { frame in
-                frame.fileName = frame.fileName.map(scrub)
-                frame.package = frame.package.map(scrub)
-                frame.vars = nil
-            }
-        }
-        event.exceptions?.forEach { exception in
-            exception.stacktrace?.frames.forEach { frame in
-                frame.fileName = frame.fileName.map(scrub)
-                frame.package = frame.package.map(scrub)
-                frame.vars = nil
-            }
+        let stacktraces = [event.stacktrace]
+            + (event.threads ?? []).map(\.stacktrace)
+            + (event.exceptions ?? []).map(\.stacktrace)
+        for frame in stacktraces.compactMap({ $0 }).flatMap(\.frames) {
+            frame.fileName = frame.fileName.map(scrub)
+            frame.package = frame.package.map(scrub)
+            frame.vars = nil
         }
         // Contexts: allow-list; `user info` (NSError userInfo) and `device_app_hash` are identifiers/content.
         event.context = event.context?.reduce(into: [String: [String: Any]]()) { result, entry in

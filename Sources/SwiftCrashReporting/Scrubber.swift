@@ -1,14 +1,18 @@
 import Foundation
 
-/// Removes content from free-form strings: home-folder paths, URLs, host names and IP addresses.
+/// Removes content from free-form strings: home-folder paths, container identifiers, URLs, host names and IP addresses.
 enum Scrubber {
     static let urlPlaceholder = "<url>"
     static let hostPlaceholder = "<host>"
     static let emailPlaceholder = "<email>"
     static let volumePlaceholder = "<volume>"
+    static let containerPlaceholder = "<container>"
 
     static func scrub(_ text: String, homeDirectories: [String] = Scrubber.currentHomeDirectories) -> String {
         var result = text
+        // URLs with a scheme (http, https, ws, file, ...). First, because a placeholder put inside a
+        // URL would end this match early and leave the rest of the URL, such as a token, readable.
+        result = result.replacing(/[A-Za-z][A-Za-z0-9+.\-]*:\/\/[^\s"'<>)\]]*/, with: urlPlaceholder)
         // Longest first so `/Users/a/b` wins over `/Users/a`.
         for home in homeDirectories.sorted(by: { $0.count > $1.count }) where !home.isEmpty && home != "/" {
             result = result.replacingOccurrences(of: home, with: "~")
@@ -17,8 +21,13 @@ enum Scrubber {
         result = result.replacing(/\/Users\/[^\/\s"'<>:]+/, with: "~")
         result = result.replacing(/\/home\/[^\/\s"'<>:]+/, with: "~")
         result = result.replacing(/\/Volumes\/[^\/\s"'<>:]+/, with: volumePlaceholder)
-        // URLs with a scheme (http, https, ws, file, ...).
-        result = result.replacing(/[A-Za-z][A-Za-z0-9+.\-]*:\/\/[^\s"'<>)\]]*/, with: urlPlaceholder)
+        // iOS puts the app in a folder named by a random UUID that stays the same until the next
+        // update, so it would link the reports of one installation. Only that path component goes:
+        // the rest tells app code from system code.
+        result = result.replacing(
+            /\/[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}(?![0-9A-Za-z\-])/,
+            with: "/" + containerPlaceholder
+        )
         // Email addresses (before host names so the local part is scrubbed too).
         result = result.replacing(/\b[A-Za-z0-9._%+\-]+@(?:[A-Za-z0-9\-]+\.)+[A-Za-z]{2,24}\b/, with: emailPlaceholder)
         // IPv4 addresses, optionally with a port.
