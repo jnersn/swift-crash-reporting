@@ -266,6 +266,16 @@ private func makeCore(
         #expect(Scrubber.scrub("/usr/lib/swift/libswiftCore.dylib", homeDirectories: []) == "/usr/lib/swift/libswiftCore.dylib")
     }
 
+    /// A placeholder put inside a URL would end the URL match early and leave the rest readable.
+    @Test func removesWholeURLsThatContainScrubbedFolders() {
+        for folder in ["D987FC7A-629E-41DD-A043-5097EB29E2F4", "Volumes/MyDrive", "Users/alice", "home/alice"] {
+            for scheme in ["https://example.com", "file://"] {
+                let url = "\(scheme)/\(folder)/private.pdf?token=secret"
+                #expect(Scrubber.scrub("failed: \(url) twice", homeDirectories: home) == "failed: <url> twice")
+            }
+        }
+    }
+
     @Test func scrubsEmailsVolumesAndNestedContexts() {
         let scrubbed = Scrubber.scrub(
             "Contact alice.smith+1@example.com about /Volumes/MyDrive/secret/doc.pdf",

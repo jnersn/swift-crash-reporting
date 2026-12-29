@@ -10,6 +10,9 @@ enum Scrubber {
 
     static func scrub(_ text: String, homeDirectories: [String] = Scrubber.currentHomeDirectories) -> String {
         var result = text
+        // URLs with a scheme (http, https, ws, file, ...). First, because a placeholder put inside a
+        // URL would end this match early and leave the rest of the URL, such as a token, readable.
+        result = result.replacing(/[A-Za-z][A-Za-z0-9+.\-]*:\/\/[^\s"'<>)\]]*/, with: urlPlaceholder)
         // Longest first so `/Users/a/b` wins over `/Users/a`.
         for home in homeDirectories.sorted(by: { $0.count > $1.count }) where !home.isEmpty && home != "/" {
             result = result.replacingOccurrences(of: home, with: "~")
@@ -25,8 +28,6 @@ enum Scrubber {
             /\/[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}(?![0-9A-Za-z\-])/,
             with: "/" + containerPlaceholder
         )
-        // URLs with a scheme (http, https, ws, file, ...).
-        result = result.replacing(/[A-Za-z][A-Za-z0-9+.\-]*:\/\/[^\s"'<>)\]]*/, with: urlPlaceholder)
         // Email addresses (before host names so the local part is scrubbed too).
         result = result.replacing(/\b[A-Za-z0-9._%+\-]+@(?:[A-Za-z0-9\-]+\.)+[A-Za-z]{2,24}\b/, with: emailPlaceholder)
         // IPv4 addresses, optionally with a port.
