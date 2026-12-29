@@ -219,6 +219,53 @@ private func makeCore(
         #expect(sent?.debugMeta?.first?.codeFile?.contains("alice") == false)
     }
 
+    /// The UUID folder iOS installs an app in stays the same until the next update, so it would link
+    /// the reports of one installation.
+    @Test func removesTheAppContainerIdentifierFromEveryPath() throws {
+        let uuid = "D987FC7A-629E-41DD-A043-5097EB29E2F4"
+        let path = "/private/var/containers/Bundle/Application/\(uuid)/Example.app/Frameworks/Kit.framework/Kit"
+        let expected = "/private/var/containers/Bundle/Application/<container>/Example.app/Frameworks/Kit.framework/Kit"
+        func stacktrace() -> SentryStacktrace {
+            let frame = Frame()
+            frame.package = path
+            frame.fileName = path
+            return SentryStacktrace(frames: [frame], registers: [:])
+        }
+        let event = Event(level: .fatal)
+        let exception = Exception(value: "failed at \(path)", type: "Error")
+        exception.stacktrace = stacktrace()
+        event.exceptions = [exception]
+        let thread = SentryThread(threadId: 1)
+        thread.stacktrace = stacktrace()
+        event.threads = [thread]
+        event.stacktrace = stacktrace()
+        let image = DebugMeta()
+        image.codeFile = path
+        image.debugID = uuid
+        event.debugMeta = [image]
+
+        let options = Options()
+        SentryBackend.configure(options, with: .init(dsn: euDSN, environment: .production, distribution: .appStore))
+        let sent = try #require(options.beforeSend?(event))
+
+        #expect(sent.exceptions?.first?.value == "failed at \(expected)")
+        let stacktraces = [sent.stacktrace, sent.exceptions?.first?.stacktrace, sent.threads?.first?.stacktrace]
+        for frame in stacktraces.map({ $0?.frames.first }) {
+            #expect(frame?.package == expected)
+            #expect(frame?.fileName == expected)
+        }
+        #expect(sent.debugMeta?.first?.codeFile == expected)
+        // Symbolication needs the build's own identifier, which is the same for every user.
+        #expect(sent.debugMeta?.first?.debugID == uuid)
+    }
+
+    @Test func removesContainerIdentifiersAtTheEndOfAPathOnly() {
+        let uuid = "d987fc7a-629e-41dd-a043-5097eb29e2f4"
+        #expect(Scrubber.scrub("/var/mobile/Containers/Shared/AppGroup/\(uuid)", homeDirectories: [])
+            == "/var/mobile/Containers/Shared/AppGroup/<container>")
+        #expect(Scrubber.scrub("/usr/lib/swift/libswiftCore.dylib", homeDirectories: []) == "/usr/lib/swift/libswiftCore.dylib")
+    }
+
     @Test func scrubsEmailsVolumesAndNestedContexts() {
         let scrubbed = Scrubber.scrub(
             "Contact alice.smith+1@example.com about /Volumes/MyDrive/secret/doc.pdf",

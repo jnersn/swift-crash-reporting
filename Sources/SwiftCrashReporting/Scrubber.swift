@@ -1,11 +1,12 @@
 import Foundation
 
-/// Removes content from free-form strings: home-folder paths, URLs, host names and IP addresses.
+/// Removes content from free-form strings: home-folder paths, container identifiers, URLs, host names and IP addresses.
 enum Scrubber {
     static let urlPlaceholder = "<url>"
     static let hostPlaceholder = "<host>"
     static let emailPlaceholder = "<email>"
     static let volumePlaceholder = "<volume>"
+    static let containerPlaceholder = "<container>"
 
     static func scrub(_ text: String, homeDirectories: [String] = Scrubber.currentHomeDirectories) -> String {
         var result = text
@@ -17,6 +18,13 @@ enum Scrubber {
         result = result.replacing(/\/Users\/[^\/\s"'<>:]+/, with: "~")
         result = result.replacing(/\/home\/[^\/\s"'<>:]+/, with: "~")
         result = result.replacing(/\/Volumes\/[^\/\s"'<>:]+/, with: volumePlaceholder)
+        // iOS puts the app in a folder named by a random UUID that stays the same until the next
+        // update, so it would link the reports of one installation. Only that path component goes:
+        // the rest tells app code from system code.
+        result = result.replacing(
+            /\/[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}(?![0-9A-Za-z\-])/,
+            with: "/" + containerPlaceholder
+        )
         // URLs with a scheme (http, https, ws, file, ...).
         result = result.replacing(/[A-Za-z][A-Za-z0-9+.\-]*:\/\/[^\s"'<>)\]]*/, with: urlPlaceholder)
         // Email addresses (before host names so the local part is scrubbed too).
