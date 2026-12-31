@@ -49,7 +49,7 @@ struct WaitingReports: Sendable {
     func delete(dsn: String) {
         let earlier = [
             Self.reportsDirectory(in: sharedCaches, dsn: dsn),
-            hasOwnCaches ? crashesDirectory(in: sharedCaches) : nil,
+            hasOwnCaches ? crashesDirectory(in: sharedCaches) : nil
         ]
         for directory in [cacheDirectory] + earlier.compactMap({ $0 }) {
             try? FileManager.default.removeItem(at: directory)
@@ -97,8 +97,8 @@ final class UploadBlocker: URLProtocol {
         set { lock.withLock { current = newValue } }
     }
 
-    override class func canInit(with request: URLRequest) -> Bool { permit?.isValid != true }
-    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override static func canInit(with request: URLRequest) -> Bool { permit?.isValid != true }
+    override static func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     override func startLoading() {
         client?.urlProtocol(self, didFailWithError: URLError(.cancelled))
     }

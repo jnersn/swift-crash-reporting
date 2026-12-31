@@ -8,7 +8,7 @@ enum Scrubber {
     static let volumePlaceholder = "<volume>"
     static let containerPlaceholder = "<container>"
 
-    static func scrub(_ text: String, homeDirectories: [String] = Scrubber.currentHomeDirectories) -> String {
+    static func scrub(_ text: String, homeDirectories: [String] = Self.currentHomeDirectories) -> String {
         var result = text
         // URLs with a scheme (http, https, ws, file, ...). First, because a placeholder put inside a
         // URL would end this match early and leave the rest of the URL, such as a token, readable.
@@ -55,7 +55,7 @@ enum Scrubber {
     }
 
     private static let fileExtensions: Set<String> = [
-        "swift", "m", "mm", "h", "c", "cpp", "hpp", "json", "plist", "xib", "storyboard", "dylib", "framework", "app", "png", "jpg", "jpeg", "gif", "heic", "txt", "log", "pdf",
+        "swift", "m", "mm", "h", "c", "cpp", "hpp", "json", "plist", "xib", "storyboard", "dylib", "framework", "app", "png", "jpg", "jpeg", "gif", "heic", "txt", "log", "pdf"
     ]
 
     private static func isKeepable(_ text: String) -> Bool {

@@ -82,3 +82,5 @@ The app cannot enforce this; without it Sentry stores the sender IP.
 ## Tests
 
 `swift test`. The tests use a fake backend and never touch the network. The screenshot, view-hierarchy and session-replay\nassertions are iOS-only (those options do not exist on macOS), so they only run with `xcodebuild test` on an iOS simulator.
+
+Lint with `swiftlint` in the repository root (not with `--config`, which ignores the config in `Tests`). An error fails the Lint workflow. `.swiftlint-base.yml` and `Tests/.swiftlint.yml` are shared copies and are not edited here.

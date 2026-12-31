@@ -1,7 +1,7 @@
 import Foundation
 import Sentry
-import Testing
 @testable import SwiftCrashReporting
+import Testing
 
 final class FakeBackend: CrashReportingBackend, @unchecked Sendable {
     private let lock = NSLock()
@@ -57,7 +57,7 @@ private func makeCore(
         for env in [
             CrashReportingEnvironment(isDebugBuild: true, isRunningTests: false, isPreview: false),
             CrashReportingEnvironment(isDebugBuild: false, isRunningTests: true, isPreview: false),
-            CrashReportingEnvironment(isDebugBuild: false, isRunningTests: false, isPreview: true),
+            CrashReportingEnvironment(isDebugBuild: false, isRunningTests: false, isPreview: true)
         ] {
             let (core, backend, _) = makeCore(env)
             core.start(dsn: euDSN, distribution: .appStore, isUITest: false)
@@ -248,7 +248,7 @@ private func makeCore(
         event.context = [
             "user info": ["NSFilePath": "/Users/alice/a.png", "NSErrorFailingURLStringKey": "http://192.168.1.5:8188/prompt"],
             "app": ["device_app_hash": "abc", "app_version": "1.0"],
-            "os": ["name": "macOS"],
+            "os": ["name": "macOS"]
         ]
         let image = DebugMeta()
         image.codeFile = "/Users/alice/Downloads/Example.app/Contents/MacOS/Example"
@@ -329,8 +329,8 @@ private func makeCore(
         event.context = [
             "app": [
                 "nested": ["path": "/Users/alice/file.txt", "contact": "bob@example.org"],
-                "list": ["/Volumes/DiskA/a.png", ["url": "https://example.com/x"]],
-            ],
+                "list": ["/Volumes/DiskA/a.png", ["url": "https://example.com/x"]]
+            ]
         ]
         let out = EventSanitizer.sanitize(event, homeDirectories: home)
         let app = out.context?["app"]
