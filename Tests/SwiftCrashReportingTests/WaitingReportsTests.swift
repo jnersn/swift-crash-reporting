@@ -54,7 +54,6 @@ private final class PausedBackend: CrashReportingBackend, @unchecked Sendable {
         }
         inner.start(configuration, permit: permit)
     }
-    func waitUntilStarting() { reached.wait() }
     func cancelUploads() { inner.cancelUploads() }
     func stop() { _ = record("stop"); inner.stop() }
     func deleteWaitingReports(dsn: String) { _ = record("delete"); inner.deleteWaitingReports(dsn: dsn) }
@@ -133,8 +132,8 @@ private final class PausedBackend: CrashReportingBackend, @unchecked Sendable {
 
     enum Change: CaseIterable { case none, off, offAndOn }
 
-    /// A report waits from an earlier launch and the network works. The setting changes on this
-    /// thread while another one is in the middle of starting Sentry.
+    /// A report waits from an earlier launch and the network works. The setting changes on another
+    /// thread while the main thread is in the middle of starting Sentry.
     @Test(arguments: Change.allCases) func changingTheSettingDuringStart(_ change: Change) async throws {
         defer { try? FileManager.default.removeItem(at: store.sharedCaches) }
         let earlier = SentryBackend(store: store, testProtocol: FakeNetwork.self)
@@ -151,12 +150,13 @@ private final class PausedBackend: CrashReportingBackend, @unchecked Sendable {
             defaults: try #require(UserDefaults(suiteName: "crash-tests-\(UUID().uuidString)"))
         )
         let dsn = configuration.dsn
-        let start = Task.detached { core.start(dsn: dsn, distribution: .appStore, isUITest: false) }
-        await Task.detached { backend.waitUntilStarting() }.value
-        if change != .none { core.isEnabled = false }
-        if change == .offAndOn { core.isEnabled = true }
-        backend.resume.signal()
-        await start.value
+        DispatchQueue.global().async {
+            backend.reached.wait()
+            if change != .none { core.isEnabled = false }
+            if change == .offAndOn { core.isEnabled = true }
+            backend.resume.signal()
+        }
+        core.start(dsn: dsn, distribution: .appStore, isUITest: false)
         try await Task.sleep(for: .seconds(1))
 
         switch change {
@@ -179,6 +179,44 @@ private final class PausedBackend: CrashReportingBackend, @unchecked Sendable {
             #expect(FakeNetwork.uploads == 1)
         }
         core.isEnabled = false
+    }
+
+    enum BackgroundChange: CaseIterable { case start, turnOn }
+
+    /// Runs `work` on another thread while the main thread is busy, so nothing queued there runs.
+    private func onBackgroundThread(_ work: @escaping @Sendable () -> Void) {
+        let done = DispatchSemaphore(value: 0)
+        DispatchQueue.global().async { work(); done.signal() }
+        done.wait()
+    }
+
+    /// Off the main thread, Sentry queues part of its start there. Turning reports off before
+    /// that ran must not leave Sentry on, or it would go on recording crashes.
+    @Test(arguments: BackgroundChange.allCases, [true, false])
+    func sentryIsOffAfterABackgroundStart(_ change: BackgroundChange, turnOff: Bool) async throws {
+        defer { try? FileManager.default.removeItem(at: store.sharedCaches) }
+        FakeNetwork.reset()
+        let core = CrashReportingCore(
+            backend: SentryBackend(store: store, testProtocol: FakeNetwork.self),
+            environment: .init(isDebugBuild: false, isRunningTests: false, isPreview: false),
+            defaults: try #require(UserDefaults(suiteName: "crash-tests-\(UUID().uuidString)"))
+        )
+        let dsn = configuration.dsn
+        switch change {
+        case .start:
+            onBackgroundThread { core.start(dsn: dsn, distribution: .appStore, isUITest: false) }
+        case .turnOn:
+            core.isEnabled = false
+            core.start(dsn: dsn, distribution: .appStore, isUITest: false)
+            onBackgroundThread { core.isEnabled = true }
+        }
+        if turnOff { core.isEnabled = false }
+        try await Task.sleep(for: .milliseconds(500))  // the main queue drains
+
+        #expect(SentrySDK.isEnabled == !turnOff)
+        #expect(core.isRunning == !turnOff)
+        core.isEnabled = false
+        SentrySDK.close()
     }
 
     /// The folder name must be the one the real SDK uses, also for a DSN it has to clean up.

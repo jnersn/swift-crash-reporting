@@ -19,7 +19,7 @@ final class CrashReportingCore: @unchecked Sendable {
     private var backendStarted = false
     /// Turned off: waiting reports must be deleted before the backend may start again.
     private var needsDeletion = false
-    /// Whether a thread is in `applyState()`.
+    /// Whether `applyState()` is running, so a call from inside a backend call does not nest.
     private var isApplying = false
     /// The pending macOS store check, if any (exposed for tests).
     private(set) var verificationTask: Task<Void, Never>?
@@ -38,7 +38,7 @@ final class CrashReportingCore: @unchecked Sendable {
             if !newValue { revokeConsent() }
             lock.unlock()
             if !newValue { backend.cancelUploads() }
-            applyState()
+            scheduleApplyState()
         }
     }
 
@@ -63,7 +63,7 @@ final class CrashReportingCore: @unchecked Sendable {
         self.dsn = dsn
         if !isEnabled { revokeConsent() }
         lock.unlock()
-        applyState()
+        scheduleApplyState()
 
         switch environment.context {
         case .never:
@@ -78,7 +78,6 @@ final class CrashReportingCore: @unchecked Sendable {
                 let sandbox = await check()
                 // Unknown: send nothing rather than guess the environment.
                 guard let sandbox else { return }
-                // On the main thread, where Sentry finishes starting before `start` returns.
                 await MainActor.run {
                     begin(dsn: dsn, distribution: distribution, name: sandbox ? .testflight : .production)
                 }
@@ -91,7 +90,7 @@ final class CrashReportingCore: @unchecked Sendable {
         lock.lock()
         configuration = CrashReportingConfiguration(dsn: dsn, environment: name, distribution: distribution)
         lock.unlock()
-        applyState()
+        scheduleApplyState()
     }
 
     /// Takes effect at once, also while the backend is starting on another thread: from here on
@@ -102,12 +101,19 @@ final class CrashReportingCore: @unchecked Sendable {
         needsDeletion = dsn != nil
     }
 
-    /// Brings the backend in line with the settings, one step at a time.
-    ///
-    /// Only one thread does this. A change made meanwhile is picked up by that thread, so the
-    /// other one returns without waiting. Waiting could deadlock: `SentrySDK.close()` needs the
-    /// main thread. Backend calls never run under the lock.
-    private func applyState() {
+    /// Applies at once on the main thread. Other threads don't wait for it: waiting could deadlock,
+    /// and consent is already revoked by then.
+    private func scheduleApplyState() {
+        if Thread.isMainThread {
+            MainActor.assumeIsolated { applyState() }
+        } else {
+            DispatchQueue.main.async { self.applyState() }
+        }
+    }
+
+    /// Brings the backend in line with the settings, one step at a time. A change made meanwhile
+    /// is picked up by the loop. Backend calls never run under the lock.
+    @MainActor private func applyState() {
         lock.lock()
         guard !isApplying else { lock.unlock(); return }
         isApplying = true
@@ -121,7 +127,7 @@ final class CrashReportingCore: @unchecked Sendable {
     }
 
     /// Caller holds the lock; the returned closure must run after unlocking.
-    private func nextStep() -> (() -> Void)? {
+    @MainActor private func nextStep() -> (@MainActor () -> Void)? {
         let backend = backend
         if needsDeletion, let dsn {
             needsDeletion = false

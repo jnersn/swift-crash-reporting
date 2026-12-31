@@ -4,7 +4,8 @@ The project uses semantic versioning. Before 1.0.0, a minor version may change t
 
 ## 0.2.2
 
-- Turning crash reports off sends nothing more and deletes the reports still waiting on the device. Before, closing Sentry tried to send them, and those that could not be sent stayed for later. This also holds when reports are turned off while Sentry is still starting. Reports left by an earlier launch or version are deleted at the next start while the switch is off.
+- Turning crash reports off sends nothing more and deletes the reports still waiting on the device. Before, closing Sentry tried to send them, and those that could not be sent stayed for later. This also holds when reports are turned off while Sentry is still starting.
+- Sentry is always started and stopped on the main thread. Before, a start from another thread could turn Sentry back on just after reports were turned off. Reports left by an earlier launch or version are deleted at the next start while the switch is off.
 - Waiting reports are kept in a folder per app, `SwiftCrashReporting/<bundle identifier>` in the caches folder, so deleting them never touches another app's. Reports left by an earlier version are moved there and still sent. The exception is a crash left by an earlier version of a Mac app without a sandbox: it stays where it is, because it cannot be told apart from one of another app with the same name.
 
 ## 0.2.0

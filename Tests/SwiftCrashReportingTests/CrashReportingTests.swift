@@ -36,7 +36,7 @@ private func makeCore(
     return (CrashReportingCore(backend: backend, environment: environment, defaults: defaults), backend, defaults)
 }
 
-@Suite struct CoreTests {
+@Suite @MainActor struct CoreTests {
     @Test func releaseStartsAsProduction() {
         let (core, backend, _) = makeCore()
         core.start(dsn: euDSN, distribution: .direct, isUITest: false)
@@ -351,7 +351,7 @@ private func makeCore(
 }
 
 /// Turning off while the backend is still starting must not leave it running.
-@Suite struct StartRaceTests {
+@Suite @MainActor struct StartRaceTests {
     final class SlowBackend: CrashReportingBackend, @unchecked Sendable {
         var core: CrashReportingCore?
         var isActive = false
@@ -381,7 +381,7 @@ private func makeCore(
 }
 
 /// The setting changed from many threads at once.
-@Suite struct ConcurrencyTests {
+@Suite @MainActor struct ConcurrencyTests {
     final class CheckingBackend: CrashReportingBackend, @unchecked Sendable {
         private let lock = NSLock()
         private var isBusy = false
@@ -426,7 +426,7 @@ private func makeCore(
     }
 }
 
-@Suite struct ReentrancyTests {
+@Suite @MainActor struct ReentrancyTests {
     final class ReentrantBackend: CrashReportingBackend, @unchecked Sendable {
         var core: CrashReportingCore?
         func start(_ configuration: CrashReportingConfiguration, permit: UploadPermit) {}

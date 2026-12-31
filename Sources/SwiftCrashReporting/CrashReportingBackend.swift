@@ -10,17 +10,18 @@ struct CrashReportingConfiguration: Sendable, Equatable {
 
 /// The seam to the Sentry SDK; tests use a fake so nothing touches the network.
 ///
-/// `start`, `stop` and `deleteWaitingReports` are never called at the same time.
+/// `start` and `stop` run on the main thread. Elsewhere Sentry queues part of its start there and
+/// returns early, so a stop could run first and Sentry would come back on after it.
 protocol CrashReportingBackend: Sendable {
     /// Uploads only while the permit is valid. It can be revoked at any time, also before or
     /// during this call.
-    func start(_ configuration: CrashReportingConfiguration, permit: UploadPermit)
-    /// Cancels uploads under way. May be called at any time, also during the calls below.
+    @MainActor func start(_ configuration: CrashReportingConfiguration, permit: UploadPermit)
+    /// Cancels uploads under way. May be called at any time, on any thread.
     func cancelUploads()
     /// Stops: sends nothing more and deletes the reports still waiting on the device.
-    func stop()
+    @MainActor func stop()
     /// Deletes reports an earlier launch left waiting, while reporting is off and not running.
-    func deleteWaitingReports(dsn: String)
+    @MainActor func deleteWaitingReports(dsn: String)
     func capture(_ error: Error, category: String)
     func addBreadcrumb(_ label: String)
 }
