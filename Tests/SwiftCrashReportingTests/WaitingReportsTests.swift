@@ -1,4 +1,5 @@
 import Foundation
+import Sentry
 import Testing
 @testable import SwiftCrashReporting
 
@@ -32,6 +33,34 @@ private final class FakeNetwork: URLProtocol {
 }
 
 private struct SampleError: Error {}
+
+/// The real backend, but the first start waits until the test lets it continue.
+private final class PausedBackend: CrashReportingBackend, @unchecked Sendable {
+    let inner: SentryBackend
+    let reached = DispatchSemaphore(value: 0)
+    let resume = DispatchSemaphore(value: 0)
+    private let lock = NSLock()
+    private var log: [String] = []
+    var calls: [String] { lock.withLock { log } }
+
+    init(_ inner: SentryBackend) { self.inner = inner }
+
+    private func record(_ call: String) -> Int { lock.withLock { log.append(call); return log.count } }
+
+    func start(_ configuration: CrashReportingConfiguration, permit: UploadPermit) {
+        if record("start") == 1 {
+            reached.signal()
+            resume.wait()
+        }
+        inner.start(configuration, permit: permit)
+    }
+    func waitUntilStarting() { reached.wait() }
+    func cancelUploads() { inner.cancelUploads() }
+    func stop() { _ = record("stop"); inner.stop() }
+    func deleteWaitingReports(dsn: String) { _ = record("delete"); inner.deleteWaitingReports(dsn: dsn) }
+    func capture(_ error: Error, category: String) { inner.capture(error, category: category) }
+    func addBreadcrumb(_ label: String) { inner.addBreadcrumb(label) }
+}
 
 /// Runs the real Sentry SDK against `FakeNetwork` and a temporary caches folder.
 @Suite(.serialized) @MainActor struct WaitingReportsTests {
@@ -71,7 +100,7 @@ private struct SampleError: Error {}
     /// Starts the SDK offline and captures an error, so one report is left waiting.
     private func leaveReportWaiting(_ backend: SentryBackend) async throws {
         FakeNetwork.reset()
-        backend.start(configuration)
+        backend.start(configuration, permit: UploadPermit())
         backend.capture(SampleError(), category: "export")
         try await wait { !waiting.isEmpty && FakeNetwork.uploads > 0 }
         #expect(!waiting.isEmpty)
@@ -91,7 +120,7 @@ private struct SampleError: Error {}
 
         // The next launch, with reporting on again: the old report is gone.
         let nextLaunch = SentryBackend(store: store, testProtocol: FakeNetwork.self)
-        nextLaunch.start(configuration)
+        nextLaunch.start(configuration, permit: UploadPermit())
         try await Task.sleep(for: .seconds(1))
         #expect(FakeNetwork.uploads == uploads)
 
@@ -102,6 +131,56 @@ private struct SampleError: Error {}
         nextLaunch.stop()
     }
 
+    enum Change: CaseIterable { case none, off, offAndOn }
+
+    /// A report waits from an earlier launch and the network works. The setting changes on this
+    /// thread while another one is in the middle of starting Sentry.
+    @Test(arguments: Change.allCases) func changingTheSettingDuringStart(_ change: Change) async throws {
+        defer { try? FileManager.default.removeItem(at: store.sharedCaches) }
+        let earlier = SentryBackend(store: store, testProtocol: FakeNetwork.self)
+        try await leaveReportWaiting(earlier)
+        SentrySDK.close()  // the app quits: the report stays, still unsent
+        #expect(!waiting.isEmpty)
+        FakeNetwork.reset()
+        FakeNetwork.isOnline = true
+
+        let backend = PausedBackend(SentryBackend(store: store, testProtocol: FakeNetwork.self))
+        let core = CrashReportingCore(
+            backend: backend,
+            environment: .init(isDebugBuild: false, isRunningTests: false, isPreview: false),
+            defaults: try #require(UserDefaults(suiteName: "crash-tests-\(UUID().uuidString)"))
+        )
+        let dsn = configuration.dsn
+        let start = Task.detached { core.start(dsn: dsn, distribution: .appStore, isUITest: false) }
+        await Task.detached { backend.waitUntilStarting() }.value
+        if change != .none { core.isEnabled = false }
+        if change == .offAndOn { core.isEnabled = true }
+        backend.resume.signal()
+        await start.value
+        try await Task.sleep(for: .seconds(1))
+
+        switch change {
+        case .none:
+            // Without a change the report is sent, so the zeros below mean something.
+            #expect(FakeNetwork.uploads == 1)
+            #expect(backend.calls == ["start"])
+        case .off:
+            #expect(FakeNetwork.uploads == 0)
+            #expect(waiting.isEmpty)
+            #expect(backend.calls == ["start", "stop"])
+            #expect(!core.isRunning)
+        case .offAndOn:
+            // The old report is deleted, not sent. Sentry runs again and sends new ones.
+            #expect(FakeNetwork.uploads == 0)
+            #expect(backend.calls == ["start", "stop", "start"])
+            #expect(core.isRunning)
+            core.capture(SampleError(), category: "export")
+            try await wait { FakeNetwork.uploads > 0 }
+            #expect(FakeNetwork.uploads == 1)
+        }
+        core.isEnabled = false
+    }
+
     /// The folder name must be the one the real SDK uses, also for a DSN it has to clean up.
     @Test func findsTheFolderSentryUsesForAnUntidyDSN() async throws {
         defer { try? FileManager.default.removeItem(at: store.sharedCaches) }
@@ -109,7 +188,7 @@ private struct SampleError: Error {}
             try? FileManager.default.removeItem(at: store.sharedCaches)
             FakeNetwork.reset()
             let backend = SentryBackend(store: store, testProtocol: FakeNetwork.self)
-            backend.start(.init(dsn: dsn, environment: .production, distribution: .appStore))
+            backend.start(.init(dsn: dsn, environment: .production, distribution: .appStore), permit: UploadPermit())
             let folder = try #require(WaitingReports.reportsDirectory(in: store.cacheDirectory, dsn: dsn))
             try await wait { exists(folder) }
             #expect(exists(folder), "\(dsn.debugDescription)")

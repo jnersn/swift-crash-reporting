@@ -77,17 +77,27 @@ struct WaitingReports: Sendable {
     }
 }
 
-/// Refuses every request of the session it is installed in while `isBlocking`.
+/// Consent to upload, given to one start of the SDK. Once revoked it never becomes valid again;
+/// turning reports back on starts the SDK again with a new one.
+final class UploadPermit: @unchecked Sendable {
+    private let lock = NSLock()
+    private var valid = true
+
+    var isValid: Bool { lock.withLock { valid } }
+    func revoke() { lock.withLock { valid = false } }
+}
+
+/// Refuses every request of the session it is installed in, unless `permit` is valid.
 final class UploadBlocker: URLProtocol {
     private static let lock = NSLock()
-    nonisolated(unsafe) private static var blocking = false
+    nonisolated(unsafe) private static var current: UploadPermit?
 
-    static var isBlocking: Bool {
-        get { lock.withLock { blocking } }
-        set { lock.withLock { blocking = newValue } }
+    static var permit: UploadPermit? {
+        get { lock.withLock { current } }
+        set { lock.withLock { current = newValue } }
     }
 
-    override class func canInit(with request: URLRequest) -> Bool { isBlocking }
+    override class func canInit(with request: URLRequest) -> Bool { permit?.isValid != true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     override func startLoading() {
         client?.urlProtocol(self, didFailWithError: URLError(.cancelled))

@@ -9,9 +9,15 @@ struct CrashReportingConfiguration: Sendable, Equatable {
 }
 
 /// The seam to the Sentry SDK; tests use a fake so nothing touches the network.
+///
+/// `start`, `stop` and `deleteWaitingReports` are never called at the same time.
 protocol CrashReportingBackend: Sendable {
-    func start(_ configuration: CrashReportingConfiguration)
-    /// Stops at once: sends nothing more and deletes the reports still waiting on the device.
+    /// Uploads only while the permit is valid. It can be revoked at any time, also before or
+    /// during this call.
+    func start(_ configuration: CrashReportingConfiguration, permit: UploadPermit)
+    /// Cancels uploads under way. May be called at any time, also during the calls below.
+    func cancelUploads()
+    /// Stops: sends nothing more and deletes the reports still waiting on the device.
     func stop()
     /// Deletes reports an earlier launch left waiting, while reporting is off and not running.
     func deleteWaitingReports(dsn: String)
@@ -24,7 +30,7 @@ final class SentryBackend: CrashReportingBackend, @unchecked Sendable {
     /// Handles the requests in tests, so nothing reaches the network.
     private let testProtocol: URLProtocol.Type?
     private let lock = NSLock()
-    private var active: (dsn: String, session: URLSession)?
+    private var active: (dsn: String, session: URLSession, permit: UploadPermit)?
 
     init(store: WaitingReports = WaitingReports(), testProtocol: URLProtocol.Type? = nil) {
         self.store = store
@@ -66,13 +72,13 @@ final class SentryBackend: CrashReportingBackend, @unchecked Sendable {
         options.beforeBreadcrumb = { EventSanitizer.sanitize($0) }
     }
 
-    func start(_ configuration: CrashReportingConfiguration) {
+    func start(_ configuration: CrashReportingConfiguration, permit: UploadPermit) {
         let sessionConfiguration = URLSessionConfiguration.ephemeral
         sessionConfiguration.protocolClasses = [UploadBlocker.self] + [testProtocol].compactMap { $0 }
             + (sessionConfiguration.protocolClasses ?? [])
         let session = URLSession(configuration: sessionConfiguration)
-        lock.withLock { active = (configuration.dsn, session) }
-        UploadBlocker.isBlocking = false
+        lock.withLock { active = (configuration.dsn, session, permit) }
+        UploadBlocker.permit = permit
         store.adoptEarlierReports(dsn: configuration.dsn)
 
         SentrySDK.start { [store] options in
@@ -87,16 +93,20 @@ final class SentryBackend: CrashReportingBackend, @unchecked Sendable {
         }
     }
 
+    func cancelUploads() {
+        lock.withLock { active }?.session.getAllTasks { $0.forEach { $0.cancel() } }
+    }
+
     func stop() {
         // `close()` flushes: it tries to send everything still waiting. Block uploads first, so
         // the flush ends at once with the reports still on disk, then delete them.
-        UploadBlocker.isBlocking = true
+        lock.withLock { active }?.permit.revoke()
+        cancelUploads()
+        SentrySDK.close()
         let stopped = lock.withLock {
             defer { active = nil }
             return active
         }
-        stopped?.session.getAllTasks { $0.forEach { $0.cancel() } }
-        SentrySDK.close()
         if let stopped { store.delete(dsn: stopped.dsn) }
     }
 

@@ -15,7 +15,8 @@ final class FakeBackend: CrashReportingBackend, @unchecked Sendable {
     var deletions: Int { lock.withLock { _deletions } }
     var captures: [(String, String)] { lock.withLock { _captures } }
     var breadcrumbs: [String] { lock.withLock { _breadcrumbs } }
-    func start(_ configuration: CrashReportingConfiguration) { lock.withLock { _starts.append(configuration) } }
+    func start(_ configuration: CrashReportingConfiguration, permit: UploadPermit) { lock.withLock { _starts.append(configuration) } }
+    func cancelUploads() {}
     func stop() { lock.withLock { _stops += 1 } }
     func deleteWaitingReports(dsn: String) { lock.withLock { _deletions += 1 } }
     func capture(_ error: Error, category: String) { lock.withLock { _captures.append((String(describing: error), category)) } }
@@ -354,11 +355,12 @@ private func makeCore(
     final class SlowBackend: CrashReportingBackend, @unchecked Sendable {
         var core: CrashReportingCore?
         var isActive = false
-        func start(_ configuration: CrashReportingConfiguration) {
+        func start(_ configuration: CrashReportingConfiguration, permit: UploadPermit) {
             core?.isEnabled = false
             isActive = true
         }
         func stop() { isActive = false }
+        func cancelUploads() {}
         func deleteWaitingReports(dsn: String) {}
         func capture(_ error: Error, category: String) {}
         func addBreadcrumb(_ label: String) {}
@@ -378,10 +380,57 @@ private func makeCore(
     }
 }
 
+/// The setting changed from many threads at once.
+@Suite struct ConcurrencyTests {
+    final class CheckingBackend: CrashReportingBackend, @unchecked Sendable {
+        private let lock = NSLock()
+        private var isBusy = false
+        private var permit: UploadPermit?
+        private(set) var isActive = false
+        private(set) var problems: [String] = []
+        var mayUpload: Bool { lock.withLock { permit?.isValid == true } }
+
+        private func exclusively(_ name: String, expectActive: Bool, _ change: () -> Void) {
+            lock.withLock {
+                if isBusy { problems.append("\(name) overlaps another call") }
+                if isActive != expectActive { problems.append("\(name) while active is \(isActive)") }
+                isBusy = true
+            }
+            usleep(50)
+            lock.withLock { change(); isBusy = false }
+        }
+        func start(_ configuration: CrashReportingConfiguration, permit: UploadPermit) {
+            exclusively("start", expectActive: false) { isActive = true; self.permit = permit }
+        }
+        func cancelUploads() {}
+        func stop() { exclusively("stop", expectActive: true) { isActive = false } }
+        func deleteWaitingReports(dsn: String) { exclusively("delete", expectActive: false) {} }
+        func capture(_ error: Error, category: String) {}
+        func addBreadcrumb(_ label: String) {}
+    }
+
+    @Test(arguments: [true, false]) func callsNeverOverlapAndTheLastSettingWins(_ last: Bool) {
+        let backend = CheckingBackend()
+        let core = CrashReportingCore(
+            backend: backend,
+            environment: .init(isDebugBuild: false, isRunningTests: false, isPreview: false),
+            defaults: UserDefaults(suiteName: "crash-tests-\(UUID().uuidString)")!
+        )
+        core.start(dsn: euDSN, distribution: .appStore, isUITest: false)
+        DispatchQueue.concurrentPerform(iterations: 500) { core.isEnabled = $0.isMultiple(of: 2) }
+        core.isEnabled = last
+        #expect(backend.problems.isEmpty, "\(backend.problems.prefix(3))")
+        #expect(backend.isActive == last)
+        #expect(backend.mayUpload == last)
+        #expect(core.isRunning == last)
+    }
+}
+
 @Suite struct ReentrancyTests {
     final class ReentrantBackend: CrashReportingBackend, @unchecked Sendable {
         var core: CrashReportingCore?
-        func start(_ configuration: CrashReportingConfiguration) {}
+        func start(_ configuration: CrashReportingConfiguration, permit: UploadPermit) {}
+        func cancelUploads() {}
         func deleteWaitingReports(dsn: String) {}
         func stop() { core?.capture(SampleError(), category: "x"); core?.breadcrumb("y") }
         func capture(_ error: Error, category: String) {}

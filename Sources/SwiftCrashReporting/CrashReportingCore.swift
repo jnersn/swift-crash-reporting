@@ -13,7 +13,14 @@ final class CrashReportingCore: @unchecked Sendable {
     private var configuration: CrashReportingConfiguration?
     /// Known as soon as the app calls `start`, before the environment is.
     private var dsn: String?
-    private var running = false
+    /// Consent for the current start; `nil` while the backend is not running.
+    private var permit: UploadPermit?
+    /// Whether the backend was started and not stopped since.
+    private var backendStarted = false
+    /// Turned off: waiting reports must be deleted before the backend may start again.
+    private var needsDeletion = false
+    /// Whether a thread is in `applyState()`.
+    private var isApplying = false
     /// The pending macOS store check, if any (exposed for tests).
     private(set) var verificationTask: Task<Void, Never>?
 
@@ -26,19 +33,18 @@ final class CrashReportingCore: @unchecked Sendable {
     var isEnabled: Bool {
         get { defaults.object(forKey: Self.enabledKey) as? Bool ?? true }
         set {
-            // Backend calls (`SentrySDK.close()` waits on the main queue) never run under the lock.
-            let action: () -> Void
             lock.lock()
             defaults.set(newValue, forKey: Self.enabledKey)
-            action = newValue ? startBackendIfPossible() : stopBackend()
+            if !newValue { revokeConsent() }
             lock.unlock()
-            action()
+            if !newValue { backend.cancelUploads() }
+            applyState()
         }
     }
 
     var isRunning: Bool {
         lock.lock(); defer { lock.unlock() }
-        return running
+        return permit != nil
     }
 
     func start(dsn: String, distribution: CrashReportingDistribution, isUITest: Bool) {
@@ -55,9 +61,9 @@ final class CrashReportingCore: @unchecked Sendable {
         // store check below, which can fail or take a while.
         lock.lock()
         self.dsn = dsn
-        let isOff = !(defaults.object(forKey: Self.enabledKey) as? Bool ?? true)
+        if !isEnabled { revokeConsent() }
         lock.unlock()
-        if isOff { backend.deleteWaitingReports(dsn: dsn) }
+        applyState()
 
         switch environment.context {
         case .never:
@@ -72,7 +78,10 @@ final class CrashReportingCore: @unchecked Sendable {
                 let sandbox = await check()
                 // Unknown: send nothing rather than guess the environment.
                 guard let sandbox else { return }
-                begin(dsn: dsn, distribution: distribution, name: sandbox ? .testflight : .production)
+                // On the main thread, where Sentry finishes starting before `start` returns.
+                await MainActor.run {
+                    begin(dsn: dsn, distribution: distribution, name: sandbox ? .testflight : .production)
+                }
             }
             lock.lock(); verificationTask = task; lock.unlock()
         }
@@ -81,44 +90,61 @@ final class CrashReportingCore: @unchecked Sendable {
     private func begin(dsn: String, distribution: CrashReportingDistribution, name: CrashReportingEnvironmentName) {
         lock.lock()
         configuration = CrashReportingConfiguration(dsn: dsn, environment: name, distribution: distribution)
-        let action = startBackendIfPossible()
         lock.unlock()
-        action()
+        applyState()
+    }
+
+    /// Takes effect at once, also while the backend is starting on another thread: from here on
+    /// no upload begins. Caller holds the lock.
+    private func revokeConsent() {
+        permit?.revoke()
+        permit = nil
+        needsDeletion = dsn != nil
+    }
+
+    /// Brings the backend in line with the settings, one step at a time.
+    ///
+    /// Only one thread does this. A change made meanwhile is picked up by that thread, so the
+    /// other one returns without waiting. Waiting could deadlock: `SentrySDK.close()` needs the
+    /// main thread. Backend calls never run under the lock.
+    private func applyState() {
+        lock.lock()
+        guard !isApplying else { lock.unlock(); return }
+        isApplying = true
+        while let step = nextStep() {
+            lock.unlock()
+            step()
+            lock.lock()
+        }
+        isApplying = false
+        lock.unlock()
     }
 
     /// Caller holds the lock; the returned closure must run after unlocking.
-    private func startBackendIfPossible() -> () -> Void {
-        guard let configuration, !running, defaults.object(forKey: Self.enabledKey) as? Bool ?? true else { return {} }
-        running = true
+    private func nextStep() -> (() -> Void)? {
         let backend = backend
-        return { [self] in
-            backend.start(configuration)
-            // Turned off on another thread before the start above ran: stop again.
-            if !isRunning { backend.stop() }
+        if needsDeletion, let dsn {
+            needsDeletion = false
+            guard backendStarted else { return { backend.deleteWaitingReports(dsn: dsn) } }
+            backendStarted = false
+            return { backend.stop() }
         }
-    }
-
-    /// Caller holds the lock; the returned closure must run after unlocking.
-    private func stopBackend() -> () -> Void {
-        let backend = backend
-        guard running else {
-            // Not started yet, for example during the store check: reports can still be waiting.
-            guard let dsn else { return {} }
-            return { backend.deleteWaitingReports(dsn: dsn) }
+        if let configuration, !backendStarted, isEnabled {
+            let permit = UploadPermit()
+            self.permit = permit
+            backendStarted = true
+            return { backend.start(configuration, permit: permit) }
         }
-        running = false
-        return { backend.stop() }
+        return nil
     }
 
     func capture(_ error: Error, category: String) {
-        lock.lock(); let active = running; lock.unlock()
-        guard active else { return }
+        guard isRunning else { return }
         backend.capture(error, category: CrashReportingLabel.isValid(category) ? category : "invalid")
     }
 
     func breadcrumb(_ label: String) {
-        lock.lock(); let active = running; lock.unlock()
-        guard active, CrashReportingLabel.isValid(label) else { return }
+        guard isRunning, CrashReportingLabel.isValid(label) else { return }
         backend.addBreadcrumb(label)
     }
 }
