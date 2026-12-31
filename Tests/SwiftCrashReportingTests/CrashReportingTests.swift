@@ -7,14 +7,17 @@ final class FakeBackend: CrashReportingBackend, @unchecked Sendable {
     private let lock = NSLock()
     private var _starts: [CrashReportingConfiguration] = []
     private var _stops = 0
+    private var _deletions = 0
     private var _captures: [(String, String)] = []
     private var _breadcrumbs: [String] = []
     var starts: [CrashReportingConfiguration] { lock.withLock { _starts } }
     var stops: Int { lock.withLock { _stops } }
+    var deletions: Int { lock.withLock { _deletions } }
     var captures: [(String, String)] { lock.withLock { _captures } }
     var breadcrumbs: [String] { lock.withLock { _breadcrumbs } }
     func start(_ configuration: CrashReportingConfiguration) { lock.withLock { _starts.append(configuration) } }
     func stop() { lock.withLock { _stops += 1 } }
+    func deleteWaitingReports(for configuration: CrashReportingConfiguration) { lock.withLock { _deletions += 1 } }
     func capture(_ error: Error, category: String) { lock.withLock { _captures.append((String(describing: error), category)) } }
     func addBreadcrumb(_ label: String) { lock.withLock { _breadcrumbs.append(label) } }
 }
@@ -82,6 +85,7 @@ private func makeCore(
         off.isEnabled = false
         off.start(dsn: euDSN, distribution: .appStore, isUITest: false)
         #expect(offBackend.starts.isEmpty)
+        #expect(offBackend.deletions == 1)
     }
 
     @Test func nonEUDSNIsRejected() {
@@ -312,6 +316,7 @@ private func makeCore(
     final class ReentrantBackend: CrashReportingBackend, @unchecked Sendable {
         var core: CrashReportingCore?
         func start(_ configuration: CrashReportingConfiguration) {}
+        func deleteWaitingReports(for configuration: CrashReportingConfiguration) {}
         func stop() { core?.capture(SampleError(), category: "x"); core?.breadcrumb("y") }
         func capture(_ error: Error, category: String) {}
         func addBreadcrumb(_ label: String) {}

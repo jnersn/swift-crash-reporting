@@ -68,8 +68,12 @@ final class CrashReportingCore: @unchecked Sendable {
 
     private func begin(dsn: String, distribution: CrashReportingDistribution, name: CrashReportingEnvironmentName) {
         lock.lock()
-        configuration = CrashReportingConfiguration(dsn: dsn, environment: name, distribution: distribution)
-        let action = startBackendIfPossible()
+        let configuration = CrashReportingConfiguration(dsn: dsn, environment: name, distribution: distribution)
+        self.configuration = configuration
+        let isEnabled = defaults.object(forKey: Self.enabledKey) as? Bool ?? true
+        let backend = backend
+        // Off: remove what an earlier launch or app version may have left waiting.
+        let action = isEnabled ? startBackendIfPossible() : { backend.deleteWaitingReports(for: configuration) }
         lock.unlock()
         action()
     }

@@ -2,6 +2,10 @@
 
 The project uses semantic versioning. Before 1.0.0, a minor version may change the `CrashReporting` API or what is scrubbed from events.
 
+## 0.2.2
+
+- Turning crash reports off sends nothing more and deletes the reports still waiting on the device. Before, closing Sentry tried to send them, and those that could not be sent stayed for later. Reports left by an earlier launch or version are deleted at the next start while the switch is off.
+
 ## 0.2.0
 
 - The scrubber now also replaces email addresses with `<email>` and mounted volumes (`/Volumes/…`) with `<volume>`, and reaches nested values inside the allowed contexts.
