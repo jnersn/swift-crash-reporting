@@ -33,18 +33,18 @@ struct CrashReportingEnvironment: Sendable {
     var isPreview: Bool
     var receipt: Receipt = .production
     /// `true` sandbox (TestFlight), `false` not, `nil` unknown.
-    var sandboxCheck: @Sendable () async -> Bool? = CrashReportingEnvironment.appTransactionIsSandbox
+    var sandboxCheck: @Sendable () async -> Bool? = Self.appTransactionIsSandbox
 
     enum Receipt: Sendable, Equatable {
         case production, testFlight, needsStoreCheck
 
-        static func classify(_ url: URL?, receiptExists: Bool, isMacOS: Bool) -> Receipt {
+        static func classify(_ url: URL?, receiptExists: Bool, isMacOS: Bool) -> Self {
             guard let url else { return .production }
             if url.lastPathComponent == "sandboxReceipt" { return .testFlight }
             return isMacOS && receiptExists ? .needsStoreCheck : .production
         }
 
-        static var current: Receipt {
+        static var current: Self {
             let url = Bundle.main.appStoreReceiptURL
             #if os(macOS)
             let isMac = true
@@ -72,14 +72,14 @@ struct CrashReportingEnvironment: Sendable {
         }
     }
 
-    static var current: CrashReportingEnvironment {
+    static var current: Self {
         let env = ProcessInfo.processInfo.environment
         #if DEBUG
         let debug = true
         #else
         let debug = false
         #endif
-        return CrashReportingEnvironment(
+        return Self(
             isDebugBuild: debug,
             isRunningTests: env["XCTestConfigurationFilePath"] != nil
                 || env["XCTestBundlePath"] != nil

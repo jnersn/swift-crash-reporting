@@ -1,7 +1,7 @@
 import Foundation
 import Sentry
-import Testing
 @testable import SwiftCrashReporting
+import Testing
 
 /// Stands in for the network: counts uploads, and answers them only while `isOnline`.
 private final class FakeNetwork: URLProtocol {
@@ -16,8 +16,8 @@ private final class FakeNetwork: URLProtocol {
     static var uploads: Int { lock.withLock { count } }
     static func reset() { lock.withLock { online = false; count = 0 } }
 
-    override class func canInit(with request: URLRequest) -> Bool { true }
-    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override static func canInit(with request: URLRequest) -> Bool { true }
+    override static func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     override func startLoading() {
         Self.lock.withLock { Self.count += 1 }
         guard Self.isOnline, let url = request.url,
@@ -241,11 +241,11 @@ private final class PausedBackend: CrashReportingBackend, @unchecked Sendable {
         let own = try [
             addFile(in: envelopes(in: store.cacheDirectory)),
             addFile(in: envelopes(in: store.sharedCaches)),
-            addFile(in: store.crashesDirectory(in: store.sharedCaches)),
+            addFile(in: store.crashesDirectory(in: store.sharedCaches))
         ]
         let others = try [
             addFile(in: envelopes(in: otherApp.cacheDirectory)),
-            addFile(in: envelopes(in: store.sharedCaches, dsn: "https://other@o1.ingest.de.sentry.io/43")),
+            addFile(in: envelopes(in: store.sharedCaches, dsn: "https://other@o1.ingest.de.sentry.io/43"))
         ]
 
         // An untidy DSN still finds the reports.
