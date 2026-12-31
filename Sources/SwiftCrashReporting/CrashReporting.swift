@@ -14,6 +14,7 @@ public enum CrashReporting {
     }
 
     /// Starts reporting if the environment allows it and ``isEnabled`` is on.
+    /// Can be called on any thread. Off the main thread, reporting begins once the main thread is free.
     /// A DSN outside the EU region (`*.de.sentry.io`) is rejected: `assertionFailure` in DEBUG, ignored in release.
     public static func start(dsn: String, distribution: CrashReportingDistribution = .appStore, isUITest: Bool = false) {
         core.start(dsn: dsn, distribution: distribution, isUITest: isUITest)

@@ -15,7 +15,7 @@ no content, opt-out switch). macOS 15+ and iOS 17+. Companion to `swift-telemetr
   the same idea as SwiftTelemetry's `.label`).
 - **Scrubbing.** Messages, exception values, breadcrumb messages, stack frame file names, debug image paths, and nested values in allowed contexts (`os`, `device`, `app`, `runtime`) have home-folder paths (`/Users/…`, `/home/…` → `~`), mounted volumes (`/Volumes/…` → `<volume>`), UUID folder names such as the iOS app container (`<container>`), URLs (`<url>`), email addresses (`<email>`), host names, and IP addresses (`<host>`) scrubbed. Tags other than `category` and `distribution` are dropped. Relative file names after `~`/`<volume>` and non-matching text in exception messages are kept for debugging, so callers should still avoid embedding user text in error descriptions.
 - **Nothing is sent** in DEBUG builds, unit tests, SwiftUI previews, UI tests, or while the user has the switch off.
-  Turning the switch off closes the SDK immediately; no restart is needed. Turning it on again restarts it for the current launch.
+  Turning the switch off closes the SDK immediately and deletes reports still waiting to be sent, without sending them; no restart is needed. Turning it on again restarts it for the current launch.
 - **Environment:** `production` for App Store and direct releases, `testflight` for TestFlight (sandbox receipt; on macOS an
   `AppTransaction` check decides, and nothing is sent if it cannot be resolved). The `distribution` tag is `appStore` or `direct`.
 

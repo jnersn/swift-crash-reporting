@@ -7,14 +7,18 @@ final class FakeBackend: CrashReportingBackend, @unchecked Sendable {
     private let lock = NSLock()
     private var _starts: [CrashReportingConfiguration] = []
     private var _stops = 0
+    private var _deletions = 0
     private var _captures: [(String, String)] = []
     private var _breadcrumbs: [String] = []
     var starts: [CrashReportingConfiguration] { lock.withLock { _starts } }
     var stops: Int { lock.withLock { _stops } }
+    var deletions: Int { lock.withLock { _deletions } }
     var captures: [(String, String)] { lock.withLock { _captures } }
     var breadcrumbs: [String] { lock.withLock { _breadcrumbs } }
-    func start(_ configuration: CrashReportingConfiguration) { lock.withLock { _starts.append(configuration) } }
+    func start(_ configuration: CrashReportingConfiguration, permit: UploadPermit) { lock.withLock { _starts.append(configuration) } }
+    func cancelUploads() {}
     func stop() { lock.withLock { _stops += 1 } }
+    func deleteWaitingReports(dsn: String) { lock.withLock { _deletions += 1 } }
     func capture(_ error: Error, category: String) { lock.withLock { _captures.append((String(describing: error), category)) } }
     func addBreadcrumb(_ label: String) { lock.withLock { _breadcrumbs.append(label) } }
 }
@@ -32,7 +36,7 @@ private func makeCore(
     return (CrashReportingCore(backend: backend, environment: environment, defaults: defaults), backend, defaults)
 }
 
-@Suite struct CoreTests {
+@Suite @MainActor struct CoreTests {
     @Test func releaseStartsAsProduction() {
         let (core, backend, _) = makeCore()
         core.start(dsn: euDSN, distribution: .direct, isUITest: false)
@@ -82,6 +86,44 @@ private func makeCore(
         off.isEnabled = false
         off.start(dsn: euDSN, distribution: .appStore, isUITest: false)
         #expect(offBackend.starts.isEmpty)
+        #expect(offBackend.deletions == 1)
+    }
+
+    @Test func launchingWhileOffDeletesReportsWhateverTheStoreCheckSays() async {
+        for sandbox in [nil, true, false] as [Bool?] {
+            var env = CrashReportingEnvironment(isDebugBuild: false, isRunningTests: false, isPreview: false)
+            env.receipt = .needsStoreCheck
+            env.sandboxCheck = { sandbox }
+            let (core, backend, _) = makeCore(env)
+            core.isEnabled = false
+            core.start(dsn: euDSN, distribution: .appStore, isUITest: false)
+            #expect(backend.deletions == 1, "deleted at once, before the check ends")
+            await core.verificationTask?.value
+            #expect(backend.starts.isEmpty)
+        }
+    }
+
+    @Test func turningOffDuringTheStoreCheckDeletesReports() async {
+        let (gate, open) = AsyncStream.makeStream(of: Void.self)
+        var env = CrashReportingEnvironment(isDebugBuild: false, isRunningTests: false, isPreview: false)
+        env.receipt = .needsStoreCheck
+        env.sandboxCheck = { for await _ in gate { break }; return false }
+        let (core, backend, _) = makeCore(env)
+        core.start(dsn: euDSN, distribution: .appStore, isUITest: false)
+        core.isEnabled = false
+        #expect(backend.deletions == 1)
+        core.isEnabled = true
+        #expect(backend.starts.isEmpty)
+        open.yield()
+        await core.verificationTask?.value
+        #expect(backend.starts.count == 1)
+    }
+
+    @Test func debugAndTestRunsDeleteNothing() {
+        let (core, backend, _) = makeCore(.init(isDebugBuild: true, isRunningTests: false, isPreview: false))
+        core.isEnabled = false
+        core.start(dsn: euDSN, distribution: .appStore, isUITest: false)
+        #expect(backend.deletions == 0)
     }
 
     @Test func nonEUDSNIsRejected() {
@@ -308,10 +350,88 @@ private func makeCore(
     }
 }
 
-@Suite struct ReentrancyTests {
+/// Turning off while the backend is still starting must not leave it running.
+@Suite @MainActor struct StartRaceTests {
+    final class SlowBackend: CrashReportingBackend, @unchecked Sendable {
+        var core: CrashReportingCore?
+        var isActive = false
+        func start(_ configuration: CrashReportingConfiguration, permit: UploadPermit) {
+            core?.isEnabled = false
+            isActive = true
+        }
+        func stop() { isActive = false }
+        func cancelUploads() {}
+        func deleteWaitingReports(dsn: String) {}
+        func capture(_ error: Error, category: String) {}
+        func addBreadcrumb(_ label: String) {}
+    }
+
+    @Test func turningOffDuringStartStopsTheBackend() {
+        let backend = SlowBackend()
+        let core = CrashReportingCore(
+            backend: backend,
+            environment: .init(isDebugBuild: false, isRunningTests: false, isPreview: false),
+            defaults: UserDefaults(suiteName: "crash-tests-\(UUID().uuidString)")!
+        )
+        backend.core = core
+        core.start(dsn: euDSN, distribution: .appStore, isUITest: false)
+        #expect(!backend.isActive)
+        backend.core = nil
+    }
+}
+
+/// The setting changed from many threads at once.
+@Suite @MainActor struct ConcurrencyTests {
+    final class CheckingBackend: CrashReportingBackend, @unchecked Sendable {
+        private let lock = NSLock()
+        private var isBusy = false
+        private var permit: UploadPermit?
+        private(set) var isActive = false
+        private(set) var problems: [String] = []
+        var mayUpload: Bool { lock.withLock { permit?.isValid == true } }
+
+        private func exclusively(_ name: String, expectActive: Bool, _ change: () -> Void) {
+            lock.withLock {
+                if isBusy { problems.append("\(name) overlaps another call") }
+                if isActive != expectActive { problems.append("\(name) while active is \(isActive)") }
+                isBusy = true
+            }
+            usleep(50)
+            lock.withLock { change(); isBusy = false }
+        }
+        func start(_ configuration: CrashReportingConfiguration, permit: UploadPermit) {
+            exclusively("start", expectActive: false) { isActive = true; self.permit = permit }
+        }
+        func cancelUploads() {}
+        func stop() { exclusively("stop", expectActive: true) { isActive = false } }
+        func deleteWaitingReports(dsn: String) { exclusively("delete", expectActive: false) {} }
+        func capture(_ error: Error, category: String) {}
+        func addBreadcrumb(_ label: String) {}
+    }
+
+    @Test(arguments: [true, false]) func callsNeverOverlapAndTheLastSettingWins(_ last: Bool) {
+        let backend = CheckingBackend()
+        let core = CrashReportingCore(
+            backend: backend,
+            environment: .init(isDebugBuild: false, isRunningTests: false, isPreview: false),
+            defaults: UserDefaults(suiteName: "crash-tests-\(UUID().uuidString)")!
+        )
+        core.start(dsn: euDSN, distribution: .appStore, isUITest: false)
+        DispatchQueue.concurrentPerform(iterations: 500) { core.isEnabled = $0.isMultiple(of: 2) }
+        core.isEnabled = last
+        #expect(backend.problems.isEmpty, "\(backend.problems.prefix(3))")
+        #expect(backend.isActive == last)
+        #expect(backend.mayUpload == last)
+        #expect(core.isRunning == last)
+    }
+}
+
+@Suite @MainActor struct ReentrancyTests {
     final class ReentrantBackend: CrashReportingBackend, @unchecked Sendable {
         var core: CrashReportingCore?
-        func start(_ configuration: CrashReportingConfiguration) {}
+        func start(_ configuration: CrashReportingConfiguration, permit: UploadPermit) {}
+        func cancelUploads() {}
+        func deleteWaitingReports(dsn: String) {}
         func stop() { core?.capture(SampleError(), category: "x"); core?.breadcrumb("y") }
         func capture(_ error: Error, category: String) {}
         func addBreadcrumb(_ label: String) {}
