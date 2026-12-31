@@ -13,8 +13,8 @@ protocol CrashReportingBackend: Sendable {
     func start(_ configuration: CrashReportingConfiguration)
     /// Stops at once: sends nothing more and deletes the reports still waiting on the device.
     func stop()
-    /// Deletes reports an earlier launch left waiting, while reporting is off.
-    func deleteWaitingReports(for configuration: CrashReportingConfiguration)
+    /// Deletes reports an earlier launch left waiting, while reporting is off and not running.
+    func deleteWaitingReports(dsn: String)
     func capture(_ error: Error, category: String)
     func addBreadcrumb(_ label: String)
 }
@@ -73,6 +73,7 @@ final class SentryBackend: CrashReportingBackend, @unchecked Sendable {
         let session = URLSession(configuration: sessionConfiguration)
         lock.withLock { active = (configuration.dsn, session) }
         UploadBlocker.isBlocking = false
+        store.adoptEarlierReports(dsn: configuration.dsn)
 
         SentrySDK.start { [store] options in
             Self.configure(options, with: configuration)
@@ -99,8 +100,8 @@ final class SentryBackend: CrashReportingBackend, @unchecked Sendable {
         if let stopped { store.delete(dsn: stopped.dsn) }
     }
 
-    func deleteWaitingReports(for configuration: CrashReportingConfiguration) {
-        store.delete(dsn: configuration.dsn)
+    func deleteWaitingReports(dsn: String) {
+        store.delete(dsn: dsn)
     }
 
     func capture(_ error: Error, category: String) {

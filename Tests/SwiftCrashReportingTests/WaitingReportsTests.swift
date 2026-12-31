@@ -39,13 +39,29 @@ private struct SampleError: Error {}
         dsn: "https://abc123@o1.ingest.de.sentry.io/42", environment: .production, distribution: .appStore
     )
     private let store = WaitingReports(
-        cacheDirectory: FileManager.default.temporaryDirectory.appending(path: "waiting-reports-\(UUID().uuidString)"),
-        bundleName: "Tests"
+        sharedCaches: FileManager.default.temporaryDirectory.appending(path: "waiting-reports-\(UUID().uuidString)"),
+        appIdentifier: "com.example.app",
+        bundleName: "Tests",
+        hasOwnCaches: true
     )
 
+    private func envelopes(in caches: URL, dsn: String? = nil) throws -> URL {
+        try #require(WaitingReports.reportsDirectory(in: caches, dsn: dsn ?? configuration.dsn))
+            .appending(path: "envelopes")
+    }
+
     private var waiting: [String] {
-        let envelopes = store.reportsDirectory(dsn: configuration.dsn).appending(path: "envelopes")
-        return (try? FileManager.default.contentsOfDirectory(atPath: envelopes.path)) ?? []
+        guard let folder = try? envelopes(in: store.cacheDirectory) else { return [] }
+        return (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+    }
+
+    private func exists(_ url: URL) -> Bool { FileManager.default.fileExists(atPath: url.path) }
+
+    private func addFile(in folder: URL) throws -> URL {
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let file = folder.appending(path: "report.json")
+        try Data("{}".utf8).write(to: file)
+        return file
     }
 
     private func wait(_ condition: () -> Bool) async throws {
@@ -63,7 +79,7 @@ private struct SampleError: Error {}
     }
 
     @Test func stoppingSendsNothingAndDeletesWaitingReports() async throws {
-        defer { try? FileManager.default.removeItem(at: store.cacheDirectory) }
+        defer { try? FileManager.default.removeItem(at: store.sharedCaches) }
         let backend = SentryBackend(store: store, testProtocol: FakeNetwork.self)
         try await leaveReportWaiting(backend)
 
@@ -86,17 +102,63 @@ private struct SampleError: Error {}
         nextLaunch.stop()
     }
 
-    @Test func launchingWhileOffDeletesWaitingReports() throws {
-        defer { try? FileManager.default.removeItem(at: store.cacheDirectory) }
-        let directories = [store.reportsDirectory(dsn: configuration.dsn), store.crashesDirectory]
-        let otherApp = store.reportsDirectory(dsn: "https://other@o1.ingest.de.sentry.io/43")
-        for directory in directories + [otherApp] {
-            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    /// The folder name must be the one the real SDK uses, also for a DSN it has to clean up.
+    @Test func findsTheFolderSentryUsesForAnUntidyDSN() async throws {
+        defer { try? FileManager.default.removeItem(at: store.sharedCaches) }
+        for dsn in [configuration.dsn, configuration.dsn + "\n", "  " + configuration.dsn + " "] {
+            try? FileManager.default.removeItem(at: store.sharedCaches)
+            FakeNetwork.reset()
+            let backend = SentryBackend(store: store, testProtocol: FakeNetwork.self)
+            backend.start(.init(dsn: dsn, environment: .production, distribution: .appStore))
+            let folder = try #require(WaitingReports.reportsDirectory(in: store.cacheDirectory, dsn: dsn))
+            try await wait { exists(folder) }
+            #expect(exists(folder), "\(dsn.debugDescription)")
+            backend.stop()
         }
+    }
 
-        SentryBackend(store: store).deleteWaitingReports(for: configuration)
+    @Test func deletesNewAndEarlierReportsOfThisAppOnly() throws {
+        defer { try? FileManager.default.removeItem(at: store.sharedCaches) }
+        var otherApp = store
+        otherApp.appIdentifier = "com.example.other"
+        let own = try [
+            addFile(in: envelopes(in: store.cacheDirectory)),
+            addFile(in: envelopes(in: store.sharedCaches)),
+            addFile(in: store.crashesDirectory(in: store.sharedCaches)),
+        ]
+        let others = try [
+            addFile(in: envelopes(in: otherApp.cacheDirectory)),
+            addFile(in: envelopes(in: store.sharedCaches, dsn: "https://other@o1.ingest.de.sentry.io/43")),
+        ]
 
-        for directory in directories { #expect(!FileManager.default.fileExists(atPath: directory.path)) }
-        #expect(FileManager.default.fileExists(atPath: otherApp.path))
+        // An untidy DSN still finds the reports.
+        SentryBackend(store: store).deleteWaitingReports(dsn: configuration.dsn + "\n")
+
+        for file in own { #expect(!exists(file)) }
+        for file in others { #expect(exists(file)) }
+    }
+
+    @Test func leavesCrashesInASharedCachesFolderAlone() throws {
+        defer { try? FileManager.default.removeItem(at: store.sharedCaches) }
+        var shared = store
+        shared.hasOwnCaches = false
+        let crash = try addFile(in: store.crashesDirectory(in: store.sharedCaches))
+
+        shared.adoptEarlierReports(dsn: configuration.dsn)
+        shared.delete(dsn: configuration.dsn)
+
+        #expect(exists(crash))
+    }
+
+    @Test func movesEarlierReportsToTheNewFolder() throws {
+        defer { try? FileManager.default.removeItem(at: store.sharedCaches) }
+        let report = try addFile(in: envelopes(in: store.sharedCaches))
+        let crash = try addFile(in: store.crashesDirectory(in: store.sharedCaches))
+
+        store.adoptEarlierReports(dsn: configuration.dsn)
+
+        #expect(!exists(report) && !exists(crash))
+        #expect(waiting == ["report.json"])
+        #expect(exists(store.crashesDirectory(in: store.cacheDirectory).appending(path: "report.json")))
     }
 }

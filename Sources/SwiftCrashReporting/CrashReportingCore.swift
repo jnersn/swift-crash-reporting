@@ -11,6 +11,8 @@ final class CrashReportingCore: @unchecked Sendable {
     private let lock = NSLock()
 
     private var configuration: CrashReportingConfiguration?
+    /// Known as soon as the app calls `start`, before the environment is.
+    private var dsn: String?
     private var running = false
     /// The pending macOS store check, if any (exposed for tests).
     private(set) var verificationTask: Task<Void, Never>?
@@ -47,6 +49,16 @@ final class CrashReportingCore: @unchecked Sendable {
             #endif
             return
         }
+        guard environment.context != .never else { return }
+
+        // Off: delete what an earlier launch or version left waiting. This doesn't depend on the
+        // store check below, which can fail or take a while.
+        lock.lock()
+        self.dsn = dsn
+        let isOff = !(defaults.object(forKey: Self.enabledKey) as? Bool ?? true)
+        lock.unlock()
+        if isOff { backend.deleteWaitingReports(dsn: dsn) }
+
         switch environment.context {
         case .never:
             return
@@ -68,12 +80,8 @@ final class CrashReportingCore: @unchecked Sendable {
 
     private func begin(dsn: String, distribution: CrashReportingDistribution, name: CrashReportingEnvironmentName) {
         lock.lock()
-        let configuration = CrashReportingConfiguration(dsn: dsn, environment: name, distribution: distribution)
-        self.configuration = configuration
-        let isEnabled = defaults.object(forKey: Self.enabledKey) as? Bool ?? true
-        let backend = backend
-        // Off: remove what an earlier launch or app version may have left waiting.
-        let action = isEnabled ? startBackendIfPossible() : { backend.deleteWaitingReports(for: configuration) }
+        configuration = CrashReportingConfiguration(dsn: dsn, environment: name, distribution: distribution)
+        let action = startBackendIfPossible()
         lock.unlock()
         action()
     }
@@ -83,14 +91,22 @@ final class CrashReportingCore: @unchecked Sendable {
         guard let configuration, !running, defaults.object(forKey: Self.enabledKey) as? Bool ?? true else { return {} }
         running = true
         let backend = backend
-        return { backend.start(configuration) }
+        return { [self] in
+            backend.start(configuration)
+            // Turned off on another thread before the start above ran: stop again.
+            if !isRunning { backend.stop() }
+        }
     }
 
     /// Caller holds the lock; the returned closure must run after unlocking.
     private func stopBackend() -> () -> Void {
-        guard running else { return {} }
-        running = false
         let backend = backend
+        guard running else {
+            // Not started yet, for example during the store check: reports can still be waiting.
+            guard let dsn else { return {} }
+            return { backend.deleteWaitingReports(dsn: dsn) }
+        }
+        running = false
         return { backend.stop() }
     }
 

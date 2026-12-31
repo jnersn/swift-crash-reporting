@@ -17,7 +17,7 @@ final class FakeBackend: CrashReportingBackend, @unchecked Sendable {
     var breadcrumbs: [String] { lock.withLock { _breadcrumbs } }
     func start(_ configuration: CrashReportingConfiguration) { lock.withLock { _starts.append(configuration) } }
     func stop() { lock.withLock { _stops += 1 } }
-    func deleteWaitingReports(for configuration: CrashReportingConfiguration) { lock.withLock { _deletions += 1 } }
+    func deleteWaitingReports(dsn: String) { lock.withLock { _deletions += 1 } }
     func capture(_ error: Error, category: String) { lock.withLock { _captures.append((String(describing: error), category)) } }
     func addBreadcrumb(_ label: String) { lock.withLock { _breadcrumbs.append(label) } }
 }
@@ -86,6 +86,43 @@ private func makeCore(
         off.start(dsn: euDSN, distribution: .appStore, isUITest: false)
         #expect(offBackend.starts.isEmpty)
         #expect(offBackend.deletions == 1)
+    }
+
+    @Test func launchingWhileOffDeletesReportsWhateverTheStoreCheckSays() async {
+        for sandbox in [nil, true, false] as [Bool?] {
+            var env = CrashReportingEnvironment(isDebugBuild: false, isRunningTests: false, isPreview: false)
+            env.receipt = .needsStoreCheck
+            env.sandboxCheck = { sandbox }
+            let (core, backend, _) = makeCore(env)
+            core.isEnabled = false
+            core.start(dsn: euDSN, distribution: .appStore, isUITest: false)
+            #expect(backend.deletions == 1, "deleted at once, before the check ends")
+            await core.verificationTask?.value
+            #expect(backend.starts.isEmpty)
+        }
+    }
+
+    @Test func turningOffDuringTheStoreCheckDeletesReports() async {
+        let (gate, open) = AsyncStream.makeStream(of: Void.self)
+        var env = CrashReportingEnvironment(isDebugBuild: false, isRunningTests: false, isPreview: false)
+        env.receipt = .needsStoreCheck
+        env.sandboxCheck = { for await _ in gate { break }; return false }
+        let (core, backend, _) = makeCore(env)
+        core.start(dsn: euDSN, distribution: .appStore, isUITest: false)
+        core.isEnabled = false
+        #expect(backend.deletions == 1)
+        core.isEnabled = true
+        #expect(backend.starts.isEmpty)
+        open.yield()
+        await core.verificationTask?.value
+        #expect(backend.starts.count == 1)
+    }
+
+    @Test func debugAndTestRunsDeleteNothing() {
+        let (core, backend, _) = makeCore(.init(isDebugBuild: true, isRunningTests: false, isPreview: false))
+        core.isEnabled = false
+        core.start(dsn: euDSN, distribution: .appStore, isUITest: false)
+        #expect(backend.deletions == 0)
     }
 
     @Test func nonEUDSNIsRejected() {
@@ -312,11 +349,40 @@ private func makeCore(
     }
 }
 
+/// Turning off while the backend is still starting must not leave it running.
+@Suite struct StartRaceTests {
+    final class SlowBackend: CrashReportingBackend, @unchecked Sendable {
+        var core: CrashReportingCore?
+        var isActive = false
+        func start(_ configuration: CrashReportingConfiguration) {
+            core?.isEnabled = false
+            isActive = true
+        }
+        func stop() { isActive = false }
+        func deleteWaitingReports(dsn: String) {}
+        func capture(_ error: Error, category: String) {}
+        func addBreadcrumb(_ label: String) {}
+    }
+
+    @Test func turningOffDuringStartStopsTheBackend() {
+        let backend = SlowBackend()
+        let core = CrashReportingCore(
+            backend: backend,
+            environment: .init(isDebugBuild: false, isRunningTests: false, isPreview: false),
+            defaults: UserDefaults(suiteName: "crash-tests-\(UUID().uuidString)")!
+        )
+        backend.core = core
+        core.start(dsn: euDSN, distribution: .appStore, isUITest: false)
+        #expect(!backend.isActive)
+        backend.core = nil
+    }
+}
+
 @Suite struct ReentrancyTests {
     final class ReentrantBackend: CrashReportingBackend, @unchecked Sendable {
         var core: CrashReportingCore?
         func start(_ configuration: CrashReportingConfiguration) {}
-        func deleteWaitingReports(for configuration: CrashReportingConfiguration) {}
+        func deleteWaitingReports(dsn: String) {}
         func stop() { core?.capture(SampleError(), category: "x"); core?.breadcrumb("y") }
         func capture(_ error: Error, category: String) {}
         func addBreadcrumb(_ label: String) {}
